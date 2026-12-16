@@ -62,6 +62,8 @@
 // --- Time buttons (to GND, INPUT_PULLUP) ------------------------------------
 #define TIME_START_PAUSE_PIN 16   // AN2.1 – next to the pot (AN1)
 #define TIME_RESET_PIN       17   // AN2.2
+#define START_PAUSE_LED_PIN   7   // LE4.2 – LED in the START/PAUSE button, on while time runs
+#define START_PAUSE_LED_ON  HIGH
 
 // --- Power plant potentiometer -----------------------------------------------
 #define PLANT_POT_PIN        A0   // pin 14, AN1.1
@@ -889,6 +891,7 @@ void seedRandom(){
 void startupTest(){
   Serial.println("Startup test");
   displays.showTest();
+  digitalWrite(START_PAUSE_LED_PIN, START_PAUSE_LED_ON);
 
   for(uint8_t i = 0; i < NUM_METERS; i++){
     meters[i]->fill(meters[i]->color());
@@ -925,6 +928,8 @@ void setup(){
 
   for(uint8_t i = 0; i < NUM_SECTORS; i++) sectors[i]->begin();
   windmill.begin();
+  pinMode(START_PAUSE_LED_PIN, OUTPUT);
+  digitalWrite(START_PAUSE_LED_PIN, !START_PAUSE_LED_ON);
 
   startPauseButton.attach(TIME_START_PAUSE_PIN, INPUT_PULLUP);
   startPauseButton.interval(SWITCH_DEBOUNCE_MS);
@@ -994,6 +999,8 @@ void readInputs(){
 
 void updateModel(float dtSec){
   uint32_t now = millis();
+
+  digitalWrite(START_PAUSE_LED_PIN, modelClock.running() ? START_PAUSE_LED_ON : !START_PAUSE_LED_ON);
 
   float dtHours = modelClock.advance(dtSec);
   float hour    = modelClock.hours();

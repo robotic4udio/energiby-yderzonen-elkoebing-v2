@@ -44,7 +44,7 @@ Board: EasyEDA project *Energiby YderZonen* (see `yz_circuit_board.png`). All si
 | LE1       | 0 / 1   | 3.3 V via 220 Ω                   | PWM → external MOSFET: Etagebolig / Enfamilie Bolig |
 | LE2       | 2 / 3   | 3.3 V via 220 Ω                   | PWM → external MOSFET: Offentlig Sektor / Industri |
 | LE3       | 4 / 5   | 3.3 V via 220 Ω                   | PWM → external MOSFET: Handel/Service / Jernbane |
-| LE4       | 6 / 7   | 3.3 V via 220 Ω                   | PWM → external MOSFET: Landbrug / spare |
+| LE4       | 6 / 7   | 3.3 V via 220 Ω                   | PWM → external MOSFET: Landbrug / START/PAUSE button LED |
 | LE5, LE6  | 8–11    | 3.3 V via 220 Ω                   | spare                                 |
 | VU1       | 22      | FQP30N06L MOSFET, +5 V low side   | Windmill motor (PWM)                  |
 | VU2–VU4   | 23, 24, 25 | FQP30N06L MOSFET, +5 V low side | spare (PWM)                          |
