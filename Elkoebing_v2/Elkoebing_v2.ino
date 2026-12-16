@@ -9,20 +9,31 @@
 //                Power plant (potentiometer)
 //  Balance     : production < demand  -> lights flicker (more gap = more flicker)
 //                gap > 20 % of demand -> sectors drop out one by one (blackout)
-//  Panel       : DotStar LED meters, three 7-segment displays (clock, sun, wind),
+//  Panel       : NeoPixel LED meters, three 7-segment displays (clock, sun, wind),
 //                START/PAUSE and RESET buttons for the day/night cycle.
 //
 //  All energy values are fractions of the full city demand (1.0 = all 7 sectors on).
 //
-//  Libraries: Adafruit_DotStar, Adafruit_NeoPixel, Adafruit_LED_Backpack, Adafruit_GFX, Bounce2
+//  Libraries: Adafruit_NeoPixel, Adafruit_LED_Backpack, Adafruit_GFX, Bounce2
 // =============================================================================
 
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_LEDBackpack.h>
-#include <Adafruit_DotStar.h>
 #include <Adafruit_NeoPixel.h>
 #include <Bounce2.h>
+
+
+// Box (Network Cable Colors)
+// 3.3V             Orange
+// GND:             Orange Line
+// StartButton:     Brown
+// StartButton Led: Brown Line
+// SDA:             Blue
+// SCL:             BlueLine
+// Reset:           Green
+// Reset LED:       Green Line
+
 
 
 // =============================================================================
@@ -54,19 +65,22 @@
 #define SECTOR6_PWM_PIN       5   // LE3.2
 #define SECTOR7_PWM_PIN       6   // LE4.1
 
-#define SWITCH_ON_LEVEL      LOW  // switches wired to GND, INPUT_PULLUP
+#define SWITCH_ON_LEVEL      HIGH // sector switches (INPUT_PULLUP): ON when open, OFF when closed to GND
 
 // --- Windmill motor (on-board MOSFET) ---------------------------------------
 #define WINDMILL_PWM_PIN     22   // VU1
+#define WINDMILL_LED_PIN      7   // LE4.2 – LED on while the windmill turns
+#define WINDMILL_LED_ON     LOW   // LED pulls to GND when on
 
 // --- Time buttons (to GND, INPUT_PULLUP) ------------------------------------
-#define TIME_START_PAUSE_PIN 16   // AN2.1 – next to the pot (AN1)
+#define TIME_START_PAUSE_PIN 16   // AN2.1 – next to the pots (AN1)
 #define TIME_RESET_PIN       17   // AN2.2
-#define START_PAUSE_LED_PIN   7   // LE4.2 – LED in the START/PAUSE button, on while time runs
+#define START_PAUSE_LED_PIN  11   // LE6.2 – LED in the START/PAUSE button, on while time runs
 #define START_PAUSE_LED_ON  HIGH
 
 // --- Power plant potentiometer -----------------------------------------------
 #define PLANT_POT_PIN        A0   // pin 14, AN1.1
+#define KV_POT_PIN           A1   // pin 15, AN1.2 – KRAFT/VARME (also drives FJERNVARME)
 
 // --- Sun: 16x16 NeoPixel matrix ---------------------------------------------
 #define SUN_MATRIX_PIN      41   // must be one of the level-shifted pins 34-41
@@ -78,62 +92,57 @@
 #define DISPLAY_SUN_ADDR   0x71   // SOL  [W/m2]
 #define DISPLAY_WIND_ADDR  0x72   // VIND [m/s]
 
-// --- DotStar chains ----------------------------------------------------------
-// Up to 2 physical chains (0-1). A chain with 0 LEDs is unused.
-// All LED outputs (DotStar + sun) must be on pins 34-41: those have 3.3->5V level shifting.
-// 34/35, 36/37 = chains, 38-40 = spare, 41 = sun.
-//  Series  (default): all strips on CHAIN0, one after another. Each meter's
-//                     FIRST is the previous meter's FIRST + LEDS, so changing a
-//                     length shifts the rest automatically. To change the
-//                     physical order, reorder the FIRST definitions below.
-//  Parallel: give each meter its own chain (METER_xxx_CHAIN), FIRST = 0,
-//            and set that chain's pins and NUM_LEDS.
-#define DOTSTAR_COLOR_ORDER  DOTSTAR_BGR
-#define DOTSTAR_BRIGHTNESS   255
+// --- NeoPixel meter strip (source meters) ------------------------------------
+// VIND -> SOL -> KRAFT/VARME -> KULKRAFT in one chain. Each meter's FIRST is the
+// previous meter's FIRST + LEDS. To change the physical order, reorder the FIRSTs.
+#define NEO_METER_PIN        38   // LS3.1 – must be one of the level-shifted pins 34-41
+#define NEO_METER_TYPE       (NEO_GRB + NEO_KHZ800)
+#define NEO_METER_BRIGHTNESS 255
+#define NEO_METER_NUM_LEDS   (METER_KUL_FIRST + METER_KUL_LEDS)   // total of all meters in series
 
-#define CHAIN0_DATA_PIN  34
-#define CHAIN0_CLOCK_PIN 35
-#define CHAIN0_NUM_LEDS  (METER_FJV_FIRST + METER_FJV_LEDS)   // total of all meters in series
-#define CHAIN1_DATA_PIN  36
-#define CHAIN1_CLOCK_PIN 37
-#define CHAIN1_NUM_LEDS   0
-
-// --- LED meters: which chain, first LED in that chain, number of LEDs, reversed?
-// Series order on CHAIN0: VIND -> SOL -> KRAFT/VARME -> KULKRAFT -> BEHOV -> SAMLET -> FJERNVARME
-#define METER_VIND_CHAIN        0      // VINDENERGI
-#define METER_VIND_FIRST        0
-#define METER_VIND_LEDS        10
+#define METER_VIND_FIRST        0      // VINDENERGI
+#define METER_VIND_LEDS        20
 #define METER_VIND_REVERSE  false
 
-#define METER_SOL_CHAIN         0      // SOLENERGI
-#define METER_SOL_FIRST        (METER_VIND_FIRST + METER_VIND_LEDS)
-#define METER_SOL_LEDS         10
+#define METER_SOL_FIRST        (METER_VIND_FIRST + METER_VIND_LEDS)   // SOLENERGI
+#define METER_SOL_LEDS         20
 #define METER_SOL_REVERSE   false
 
-#define METER_KV_CHAIN          0      // KRAFT/VARME (dark for now)
-#define METER_KV_FIRST         (METER_SOL_FIRST + METER_SOL_LEDS)
-#define METER_KV_LEDS          10
+#define METER_KV_FIRST         (METER_SOL_FIRST + METER_SOL_LEDS)     // KRAFT/VARME (potentiometer AN1.2)
+#define METER_KV_LEDS          20
 #define METER_KV_REVERSE    false
 
-#define METER_KUL_CHAIN         0      // KULKRAFT (potentiometer)
-#define METER_KUL_FIRST        (METER_KV_FIRST + METER_KV_LEDS)
+#define METER_KUL_FIRST        (METER_KV_FIRST + METER_KV_LEDS)       // KULKRAFT (potentiometer)
 #define METER_KUL_LEDS         20
 #define METER_KUL_REVERSE   false
 
-#define METER_BEHOV_CHAIN       0      // ELKØBINGS ENERGIBEHOV
-#define METER_BEHOV_FIRST      (METER_KUL_FIRST + METER_KUL_LEDS)
-#define METER_BEHOV_LEDS       30
+// All LED outputs must be on pins 34-41: those have 3.3->5V level shifting.
+// 36 = grid meters, 37 = production meter, 38 = source meters, 41 = sun,
+// 34/35/39/40 = spare.
+
+// --- NeoPixel grid strip: BEHOV -> FJERNVARME in one chain ------------------
+#define NEO_GRID_PIN         36   // LS2.1
+#define NEO_GRID_TYPE        (NEO_GRB + NEO_KHZ800)
+#define NEO_GRID_BRIGHTNESS  255
+#define NEO_GRID_NUM_LEDS    (METER_FJV_FIRST + METER_FJV_LEDS)   // total of all meters in series
+
+#define METER_BEHOV_FIRST       0      // ELKØBINGS ENERGIBEHOV
+#define METER_BEHOV_LEDS       50
 #define METER_BEHOV_REVERSE false
 
-#define METER_SAMLET_CHAIN      0      // SAMLET ENERGIPRODUKTION
-#define METER_SAMLET_FIRST     (METER_BEHOV_FIRST + METER_BEHOV_LEDS)
-#define METER_SAMLET_LEDS      45
-#define METER_SAMLET_REVERSE false
-
-#define METER_FJV_CHAIN         0      // FJERNVARME (dark for now)
-#define METER_FJV_FIRST        (METER_SAMLET_FIRST + METER_SAMLET_LEDS)
+#define METER_FJV_FIRST        (METER_BEHOV_FIRST + METER_BEHOV_LEDS)     // FJERNVARME (same value as KRAFT/VARME)
 #define METER_FJV_LEDS         10
 #define METER_FJV_REVERSE   false
+
+// --- NeoPixel production strip: SAMLET on its own ---------------------------
+#define NEO_PROD_PIN         37   // LS2.2
+#define NEO_PROD_TYPE        (NEO_GRB + NEO_KHZ800)
+#define NEO_PROD_BRIGHTNESS  255
+#define NEO_PROD_NUM_LEDS    (METER_SAMLET_FIRST + METER_SAMLET_LEDS)
+
+#define METER_SAMLET_FIRST      0      // SAMLET ENERGIPRODUKTION
+#define METER_SAMLET_LEDS      74
+#define METER_SAMLET_REVERSE false
 
 
 // =============================================================================
@@ -146,7 +155,7 @@
 
 // --- Time ---
 #define DAY_LENGTH_SECONDS     120.0f    // one model day in real seconds
-#define CLOCK_DISPLAY_STEP_MIN    5      // clock display resolution in model minutes
+#define CLOCK_DISPLAY_STEP_MIN    1      // clock display resolution in model minutes
 
 // --- PWM ---
 #define PWM_RESOLUTION_BITS      12
@@ -181,8 +190,9 @@
 #define WIND_MEAN_SPEED         7.0f     // m/s, typical for Zealand
 #define WIND_BASE_STD           2.5f     // m/s, spread of the weather
 #define WIND_BASE_TAU_HOURS     3.0f     // how fast the weather changes
-#define WIND_GUST_STD           0.8f     // m/s
-#define WIND_GUST_TAU_HOURS     0.25f
+#define WIND_GUST_STD           0.5f     // m/s
+#define WIND_GUST_TAU_HOURS     0.5f
+#define WIND_SMOOTH_HOURS       0.3f     // low-pass on the final wind speed (0 = off); higher = calmer
 #define WIND_DIURNAL_AMP        1.0f     // m/s, windier in the afternoon
 #define WIND_DIURNAL_PEAK_HOUR 14.0f
 #define WIND_MAX_SPEED         25.0f
@@ -197,8 +207,8 @@
 #define WINDMILL_MIN_WIND       2.0f     // m/s – below this the windmill stands still
 #define WINDMILL_FULL_WIND     15.0f     // m/s – full speed
 #define WINDMILL_PWM_MIN        0.25f    // lowest level where the motor still turns
-#define WINDMILL_PWM_MAX        1.0f
-#define WINDMILL_KICK_LEVEL     0.8f     // start pulse to overcome stiction
+#define WINDMILL_PWM_MAX        0.5f     // max duty – motor must not get more
+#define WINDMILL_KICK_LEVEL     0.5f     // start pulse to overcome stiction
 #define WINDMILL_KICK_MS        150
 #define WINDMILL_SMOOTH_SEC     1.5f     // inertia of the rotor
 
@@ -207,6 +217,12 @@
 #define POT_RAW_MIN              10      // analogRead (10 bit) at the bottom end
 #define POT_RAW_MAX            1013
 #define POT_REVERSED          false
+
+// --- Kraft/varme plant (CHP) ---
+#define KV_MAX_POWER            0.5f     // electricity at full pot, fraction of full demand
+#define KV_POT_RAW_MIN          10
+#define KV_POT_RAW_MAX        1013
+#define KV_POT_REVERSED       false
 
 // --- Grid balance ---
 #define BLACKOUT_THRESHOLD      0.20f    // shortage (of demand) where blackout starts
@@ -361,7 +377,8 @@ public:
   void begin(float hourOfDay){
     m_base = WIND_MEAN_SPEED + WIND_BASE_STD * randGauss();
     m_gust = 0.0f;
-    compute(hourOfDay);
+    m_speed = rawSpeed(hourOfDay);
+    m_power = WIND_MAX_POWER * turbineCurve(m_speed);
   }
 
   void update(float dtHours, float hourOfDay){
@@ -372,7 +389,12 @@ public:
             + WIND_BASE_STD * sqrtf(1.0f - a * a) * randGauss();
     float g = expf(-dtHours / WIND_GUST_TAU_HOURS);
     m_gust  = m_gust * g + WIND_GUST_STD * sqrtf(1.0f - g * g) * randGauss();
-    compute(hourOfDay);
+
+    // Smooth the result, in model time so it also freezes on pause
+    float v = rawSpeed(hourOfDay);
+    float k = (WIND_SMOOTH_HOURS > 0.0f) ? 1.0f - expf(-dtHours / WIND_SMOOTH_HOURS) : 1.0f;
+    m_speed += (v - m_speed) * k;
+    m_power  = WIND_MAX_POWER * turbineCurve(m_speed);
   }
 
   float speed() const { return m_speed; }   // m/s
@@ -387,12 +409,11 @@ public:
   }
 
 private:
-  void compute(float hourOfDay){
+  float rawSpeed(float hourOfDay) const {
     float diurnal    = WIND_DIURNAL_AMP * cosf(2.0f * PI * (hourOfDay - WIND_DIURNAL_PEAK_HOUR) / 24.0f);
     float turbulence = (m_base > 0.0f ? m_base : 0.0f) / WIND_MEAN_SPEED;   // gusts scale with wind
     float v = m_base + diurnal + m_gust * turbulence;
-    m_speed = constrain(v, 0.0f, WIND_MAX_SPEED);
-    m_power = WIND_MAX_POWER * turbineCurve(m_speed);
+    return constrain(v, 0.0f, WIND_MAX_SPEED);
   }
 
   float m_base = WIND_MEAN_SPEED, m_gust = 0, m_speed = 0, m_power = 0;
@@ -432,6 +453,7 @@ public:
 
   void write(float level){ m_level = clamp01(level); analogWrite(m_pin, m_level * PWM_MAX_VALUE); }
   float level() const { return m_level; }
+  bool  turning() const { return m_level > 0.0f; }
 
 private:
   uint8_t  m_pin;
@@ -615,17 +637,22 @@ private:
 
 
 // =============================================================================
-//  LEDMeter – a bar meter on a range of LEDs in a DotStar chain
+//  LEDMeter – a bar meter on a range of LEDs in a strip
+//
+//  LEDMeterBase holds the bar logic. LEDMeter<Strip> puts it on any strip class
+//  with setPixelColor(n, 0xRRGGBB) and numPixels(), e.g. Adafruit_NeoPixel
+//  or Adafruit_DotStar. Keep meters in a LEDMeterBase* array to
+//  update them together whatever strip they are on.
 // =============================================================================
 
-class LEDMeter {
+class LEDMeterBase {
 public:
-  LEDMeter(Adafruit_DotStar* strip, uint16_t first, uint16_t count, bool reverse,
-           float minValue, float maxValue, uint32_t color)
-    : m_strip(strip), m_first(first), m_count(count), m_reverse(reverse)
+  LEDMeterBase(uint16_t first, uint16_t count, bool reverse,
+               float minValue, float maxValue, uint32_t color)
+    : m_first(first), m_count(count), m_reverse(reverse)
     , m_min(minValue), m_max(maxValue), m_color(color) {}
 
-  virtual ~LEDMeter() {}
+  virtual ~LEDMeterBase() {}
 
   void     setValue(float v)    { m_value = v; }
   float    value() const        { return m_value; }
@@ -643,26 +670,29 @@ public:
       uint32_t c = 0;
       if(i < numFull)                       c = colorAt(i);
       else if(i == numFull && fraction > 0) c = scaleColor(colorAt(i), fraction);
-      m_strip->setPixelColor(pixel(i), c);
+      setPixel(pixel(i), c);
     }
   }
 
   void fill(uint32_t c){
     if(!valid()) return;
-    for(uint16_t i = 0; i < m_count; i++) m_strip->setPixelColor(pixel(i), c);
+    for(uint16_t i = 0; i < m_count; i++) setPixel(pixel(i), c);
   }
 
 protected:
   virtual uint32_t colorAt(uint16_t /*i*/){ return m_color; }
 
+  // The strip behind the meter
+  virtual void     setPixel(uint16_t n, uint32_t c) = 0;
+  virtual uint16_t stripPixels() const = 0;
+
   // The value a pixel represents (its centre)
   float pixelValue(uint16_t i) const { return m_min + (i + 0.5f) / m_count * (m_max - m_min); }
 
 private:
-  bool     valid() const       { return m_strip && m_count > 0 && m_first + m_count <= m_strip->numPixels(); }
+  bool     valid() const       { return m_count > 0 && m_first + m_count <= stripPixels(); }
   uint16_t pixel(uint16_t i) const { return m_first + (m_reverse ? m_count - 1 - i : i); }
 
-  Adafruit_DotStar* m_strip;
   uint16_t m_first, m_count;
   bool     m_reverse;
   float    m_min, m_max;
@@ -670,15 +700,31 @@ private:
   uint32_t m_color;
 };
 
-// SAMLET ENERGIPRODUKTION: purple up to demand, green for slight, red for large overproduction
-class ProductionMeter : public LEDMeter {
+template<class Strip>
+class LEDMeter : public LEDMeterBase {
 public:
-  using LEDMeter::LEDMeter;
+  LEDMeter(Strip* strip, uint16_t first, uint16_t count, bool reverse,
+           float minValue, float maxValue, uint32_t color)
+    : LEDMeterBase(first, count, reverse, minValue, maxValue, color), m_strip(strip) {}
+
+protected:
+  void     setPixel(uint16_t n, uint32_t c) override { m_strip->setPixelColor(n, c); }
+  uint16_t stripPixels() const override { return m_strip ? m_strip->numPixels() : 0; }
+
+private:
+  Strip* m_strip;
+};
+
+// SAMLET ENERGIPRODUKTION: purple up to demand, green for slight, red for large overproduction
+template<class Strip>
+class ProductionMeter : public LEDMeter<Strip> {
+public:
+  using LEDMeter<Strip>::LEDMeter;
   void setDemand(float d){ m_demand = d; }
 
 protected:
   uint32_t colorAt(uint16_t i) override {
-    float v = pixelValue(i);
+    float v = this->pixelValue(i);
     if(v <= m_demand)                           return COLOR_PROD_UNDER;
     if(v <= m_demand + PRODUCTION_GREEN_MARGIN) return COLOR_PROD_OK;
     return COLOR_PROD_OVER;
@@ -815,32 +861,36 @@ SunModel   sun;
 WindModel  wind;
 Windmill   windmill(WINDMILL_PWM_PIN);
 
-// --- DotStar chains ---
-#define NUM_DOTSTAR_CHAINS 2
-Adafruit_DotStar chain0(CHAIN0_NUM_LEDS, CHAIN0_DATA_PIN, CHAIN0_CLOCK_PIN, DOTSTAR_COLOR_ORDER);
-Adafruit_DotStar chain1(CHAIN1_NUM_LEDS, CHAIN1_DATA_PIN, CHAIN1_CLOCK_PIN, DOTSTAR_COLOR_ORDER);
+// --- NeoPixel grid strip ---
+Adafruit_NeoPixel neoGrid(NEO_GRID_NUM_LEDS, NEO_GRID_PIN, NEO_GRID_TYPE);
 
-Adafruit_DotStar* chains[NUM_DOTSTAR_CHAINS] = { &chain0, &chain1 };
+// --- NeoPixel production strip ---
+Adafruit_NeoPixel neoProd(NEO_PROD_NUM_LEDS, NEO_PROD_PIN, NEO_PROD_TYPE);
 
-static_assert(METER_VIND_CHAIN   < NUM_DOTSTAR_CHAINS &&
-              METER_SOL_CHAIN    < NUM_DOTSTAR_CHAINS &&
-              METER_KV_CHAIN     < NUM_DOTSTAR_CHAINS &&
-              METER_KUL_CHAIN    < NUM_DOTSTAR_CHAINS &&
-              METER_BEHOV_CHAIN  < NUM_DOTSTAR_CHAINS &&
-              METER_SAMLET_CHAIN < NUM_DOTSTAR_CHAINS &&
-              METER_FJV_CHAIN    < NUM_DOTSTAR_CHAINS, "METER_xxx_CHAIN must be 0-1");
+// --- NeoPixel meter strip ---
+Adafruit_NeoPixel neoMeters(NEO_METER_NUM_LEDS, NEO_METER_PIN, NEO_METER_TYPE);
+
+#define IS_LS_PIN(p) ((p) >= 34 && (p) <= 41)
+static_assert(IS_LS_PIN(NEO_METER_PIN) && IS_LS_PIN(NEO_GRID_PIN) && IS_LS_PIN(NEO_PROD_PIN) &&
+              IS_LS_PIN(SUN_MATRIX_PIN), "LED pins must be level-shifted pins 34-41");
+static_assert(NEO_METER_PIN != NEO_GRID_PIN && NEO_METER_PIN != NEO_PROD_PIN &&
+              NEO_METER_PIN != SUN_MATRIX_PIN && NEO_GRID_PIN != NEO_PROD_PIN &&
+              NEO_GRID_PIN != SUN_MATRIX_PIN && NEO_PROD_PIN != SUN_MATRIX_PIN,
+              "Each LED strip needs its own pin");
 
 // --- LED meters ---  values are fractions; source meters show % of their own capacity
-LEDMeter meterVind      (chains[METER_VIND_CHAIN]  , METER_VIND_FIRST  , METER_VIND_LEDS  , METER_VIND_REVERSE  , 0, 1, COLOR_VIND);
-LEDMeter meterSol       (chains[METER_SOL_CHAIN]   , METER_SOL_FIRST   , METER_SOL_LEDS   , METER_SOL_REVERSE   , 0, 1, COLOR_SOL);
-LEDMeter meterKraftVarme(chains[METER_KV_CHAIN]    , METER_KV_FIRST    , METER_KV_LEDS    , METER_KV_REVERSE    , 0, 1, COLOR_KRAFTVARME);
-LEDMeter meterKul       (chains[METER_KUL_CHAIN]   , METER_KUL_FIRST   , METER_KUL_LEDS   , METER_KUL_REVERSE   , 0, 1, COLOR_KUL);
-LEDMeter meterBehov     (chains[METER_BEHOV_CHAIN] , METER_BEHOV_FIRST , METER_BEHOV_LEDS , METER_BEHOV_REVERSE , 0, DEMAND_METER_MAX, COLOR_BEHOV);
-ProductionMeter meterSamlet(chains[METER_SAMLET_CHAIN], METER_SAMLET_FIRST, METER_SAMLET_LEDS, METER_SAMLET_REVERSE, 0, PRODUCTION_METER_MAX, COLOR_PROD_UNDER);
-LEDMeter meterFjernvarme(chains[METER_FJV_CHAIN]   , METER_FJV_FIRST   , METER_FJV_LEDS   , METER_FJV_REVERSE   , 0, 1, COLOR_FJERNVARME);
+typedef LEDMeter<Adafruit_NeoPixel> NeoMeter;
+
+NeoMeter meterVind      (&neoMeters, METER_VIND_FIRST, METER_VIND_LEDS, METER_VIND_REVERSE, 0, 1, COLOR_VIND);
+NeoMeter meterSol       (&neoMeters, METER_SOL_FIRST , METER_SOL_LEDS , METER_SOL_REVERSE , 0, 1, COLOR_SOL);
+NeoMeter meterKraftVarme(&neoMeters, METER_KV_FIRST  , METER_KV_LEDS  , METER_KV_REVERSE  , 0, 1, COLOR_KRAFTVARME);
+NeoMeter meterKul       (&neoMeters, METER_KUL_FIRST , METER_KUL_LEDS , METER_KUL_REVERSE , 0, 1, COLOR_KUL);
+NeoMeter meterBehov     (&neoGrid, METER_BEHOV_FIRST , METER_BEHOV_LEDS , METER_BEHOV_REVERSE , 0, DEMAND_METER_MAX, COLOR_BEHOV);
+ProductionMeter<Adafruit_NeoPixel> meterSamlet(&neoProd, METER_SAMLET_FIRST, METER_SAMLET_LEDS, METER_SAMLET_REVERSE, 0, PRODUCTION_METER_MAX, COLOR_PROD_UNDER);
+NeoMeter meterFjernvarme(&neoGrid, METER_FJV_FIRST   , METER_FJV_LEDS   , METER_FJV_REVERSE   , 0, 1, COLOR_FJERNVARME);
 
 #define NUM_METERS 7
-LEDMeter* meters[NUM_METERS] = {
+LEDMeterBase* meters[NUM_METERS] = {
   &meterVind, &meterSol, &meterKraftVarme, &meterKul, &meterBehov, &meterSamlet, &meterFjernvarme
 };
 
@@ -854,6 +904,9 @@ Bounce        resetButton;
 float   plantPot = 0.0f;       // 0..1
 OnePole plantPotFilter;
 float   plantPower = 0.0f;
+float   kvPot = 0.0f;          // 0..1
+OnePole kvPotFilter;
+float   kvPower = 0.0f;
 
 // --- Display smoothing ---
 OnePole sunDisplayFilter, windDisplayFilter;
@@ -867,16 +920,20 @@ bool debugEnabled = DEBUG_PRINT;
 //  Setup
 // =============================================================================
 
-void showAllChains(){
-  for(uint8_t i = 0; i < NUM_DOTSTAR_CHAINS; i++)
-    if(chains[i]->numPixels() > 0) chains[i]->show();
+void showMeterStrips(){
+  neoGrid.show();
+  neoProd.show();
+  neoMeters.show();
+}
+
+float readPotPin(uint8_t pin, int rawMin, int rawMax, bool reversed){
+  float v = clamp01((float)(analogRead(pin) - rawMin) / (rawMax - rawMin));
+  return reversed ? 1.0f - v : v;
 }
 
 void readPot(float dtSec){
-  int raw = analogRead(PLANT_POT_PIN);
-  float v = clamp01((float)(raw - POT_RAW_MIN) / (POT_RAW_MAX - POT_RAW_MIN));
-  if(POT_REVERSED) v = 1.0f - v;
-  plantPot = plantPotFilter.process(v, dtSec, 0.05f);
+  plantPot = plantPotFilter.process(readPotPin(PLANT_POT_PIN, POT_RAW_MIN, POT_RAW_MAX, POT_REVERSED), dtSec, 0.05f);
+  kvPot    = kvPotFilter   .process(readPotPin(KV_POT_PIN, KV_POT_RAW_MIN, KV_POT_RAW_MAX, KV_POT_REVERSED), dtSec, 0.05f);
 }
 
 void seedRandom(){
@@ -895,12 +952,12 @@ void startupTest(){
 
   for(uint8_t i = 0; i < NUM_METERS; i++){
     meters[i]->fill(meters[i]->color());
-    showAllChains();
+    showMeterStrips();
     delay(300);
   }
   delay(500);
   for(uint8_t i = 0; i < NUM_METERS; i++) meters[i]->fill(0);
-  showAllChains();
+  showMeterStrips();
 
   for(uint8_t i = 0; i < NUM_SECTORS; i++){ sectors[i]->write(1.0f); delay(250); }
   delay(500);
@@ -917,7 +974,7 @@ void startupTest(){
 void setup(){
   Serial.begin(115200);
   while(!Serial && millis() < 1500) {}
-  Serial.println("Elkøbing v2");
+  Serial.println("Elkøbing v2  build " __DATE__ " " __TIME__);
 
   analogWriteResolution(PWM_RESOLUTION_BITS);
   analogReadResolution(10);
@@ -928,6 +985,8 @@ void setup(){
 
   for(uint8_t i = 0; i < NUM_SECTORS; i++) sectors[i]->begin();
   windmill.begin();
+  pinMode(WINDMILL_LED_PIN, OUTPUT);
+  digitalWrite(WINDMILL_LED_PIN, !WINDMILL_LED_ON);
   pinMode(START_PAUSE_LED_PIN, OUTPUT);
   digitalWrite(START_PAUSE_LED_PIN, !START_PAUSE_LED_ON);
 
@@ -936,13 +995,18 @@ void setup(){
   resetButton.attach(TIME_RESET_PIN, INPUT_PULLUP);
   resetButton.interval(SWITCH_DEBOUNCE_MS);
 
-  for(uint8_t i = 0; i < NUM_DOTSTAR_CHAINS; i++){
-    if(chains[i]->numPixels() == 0) continue;
-    chains[i]->begin();
-    chains[i]->setBrightness(DOTSTAR_BRIGHTNESS);
-    chains[i]->clear();
-    chains[i]->show();
-  }
+  neoGrid.begin();
+  neoGrid.setBrightness(NEO_GRID_BRIGHTNESS);
+  neoGrid.clear();
+  neoGrid.show();
+  neoProd.begin();
+  neoProd.setBrightness(NEO_PROD_BRIGHTNESS);
+  neoProd.clear();
+  neoProd.show();
+  neoMeters.begin();
+  neoMeters.setBrightness(NEO_METER_BRIGHTNESS);
+  neoMeters.clear();
+  neoMeters.show();
 
   sunMatrix.begin();
   displays.begin();
@@ -960,6 +1024,7 @@ void setup(){
   wind.begin(modelClock.hours());
   for(int i = 0; i < 20; i++) readPot(0.05f);
   plantPotFilter.value = plantPot;
+  kvPotFilter.value = kvPot;
   windDisplayFilter.value = wind.speed();
 
   Serial.println("Commands: s = start/pause, r = reset, t<hour> = set time (e.g. t12.5), d = debug on/off");
@@ -978,6 +1043,8 @@ void handleSerial(){
     case 'r': modelClock.reset();  Serial.println("RESET"); break;
     case 't': modelClock.setHours(Serial.parseFloat()); break;
     case 'd': debugEnabled = !debugEnabled; break;
+    case 'v': Serial.println("Elkøbing v2  build " __DATE__ " " __TIME__); break;
+    case 'l': startupTest(); break;
     default: break;
   }
 }
@@ -1007,12 +1074,14 @@ void updateModel(float dtSec){
   sun.update(hour);
   wind.update(dtHours, hour);
   plantPower = plantPot * PLANT_MAX_POWER;
+  kvPower    = kvPot    * KV_MAX_POWER;
 
-  float production = wind.power() + sun.power() + plantPower;
+  float production = wind.power() + sun.power() + plantPower + kvPower;
   grid.update(production, now);
 
   for(uint8_t i = 0; i < NUM_SECTORS; i++) sectors[i]->update(now, dtSec);
   windmill.update(wind.speed(), dtSec, now);
+  digitalWrite(WINDMILL_LED_PIN, windmill.turning() ? WINDMILL_LED_ON : !WINDMILL_LED_ON);
 }
 
 void updateStrips(){
@@ -1022,26 +1091,26 @@ void updateStrips(){
   meterBehov .setValue(grid.demand());
   meterSamlet.setDemand(grid.demand());
   meterSamlet.setValue(grid.production());
-  meterKraftVarme.setValue(0.0f);   // not in use yet
-  meterFjernvarme.setValue(0.0f);   // not in use yet
+  meterKraftVarme.setValue(kvPot);   // KRAFT/VARME and FJERNVARME show the same pot
+  meterFjernvarme.setValue(kvPot);
 
   for(uint8_t i = 0; i < NUM_METERS; i++) meters[i]->update();
-  showAllChains();
+  showMeterStrips();
 }
 
 void updateDisplays(float dtSec){
   bool colon = !modelClock.running() || (millis() % 1000) < 500;   // blinks while running
   displays.showClock(modelClock.hours(), colon);
   displays.showSun (sunDisplayFilter .process(sun.irradiance(), dtSec, 0.2f));
-  displays.showWind(windDisplayFilter.process(wind.speed()    , dtSec, 0.3f));
+  displays.showWind(windDisplayFilter.process(wind.speed()    , dtSec, 1.0f));
 }
 
 void printStatus(){
   int minutes = (int)(modelClock.hours() * 60.0f);
-  Serial.printf("%02d:%02d %s | sun %4.0f W/m2 P=%.2f | wind %4.1f m/s P=%.2f | plant %.2f"
+  Serial.printf("%02d:%02d %s | sun %4.0f W/m2 P=%.2f | wind %4.1f m/s P=%.2f | plant %.2f kv %.2f"
                 " | prod %.2f dem %.2f short %.2f | %s dropped %d\n",
                 minutes / 60, minutes % 60, modelClock.running() ? "RUN  " : "PAUSE",
-                sun.irradiance(), sun.power(), wind.speed(), wind.power(), plantPower,
+                sun.irradiance(), sun.power(), wind.speed(), wind.power(), plantPower, kvPower,
                 grid.production(), grid.demand(), grid.shortage(),
                 grid.blackout() ? "BLACKOUT" : "ok", grid.droppedCount());
 }
