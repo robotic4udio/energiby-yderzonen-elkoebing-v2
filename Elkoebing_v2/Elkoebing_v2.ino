@@ -75,7 +75,7 @@
 // --- Time buttons (to GND, INPUT_PULLUP) ------------------------------------
 #define TIME_START_PAUSE_PIN 16   // AN2.1 – next to the pots (AN1)
 #define TIME_RESET_PIN       17   // AN2.2
-#define START_PAUSE_LED_PIN  11   // LE6.2 – LED in the START/PAUSE button, on while time runs
+#define START_PAUSE_LED_PIN  34   // LS1.1 – LED in the START/PAUSE button, on while time runs
 #define START_PAUSE_LED_ON  HIGH
 
 // --- Power plant potentiometer -----------------------------------------------

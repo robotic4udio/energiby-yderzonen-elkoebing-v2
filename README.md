@@ -44,11 +44,11 @@ Board: EasyEDA project *Energiby YderZonen* (see `yz_circuit_board.png`). All si
 | LE3       | 4 / 5   | 3.3 V via 220 Ω                   | PWM → external MOSFET: Handel/Service / Jernbane |
 | LE4       | 6 / 7   | 3.3 V via 220 Ω                   | PWM → external MOSFET: Landbrug / Windmill LED (on = LOW, on while the windmill turns) |
 | LE5       | 8 / 9   | 3.3 V via 220 Ω                   | spare                                 |
-| LE6       | 10 / 11 | 3.3 V via 220 Ω                   | spare / START/PAUSE button LED        |
+| LE6       | 10 / 11 | 3.3 V via 220 Ω                   | spare                                 |
 | VU1       | 22      | FQP30N06L MOSFET, +5 V low side   | Windmill motor (PWM)                  |
 | VU2–VU4   | 23, 24, 25 | FQP30N06L MOSFET, +5 V low side | spare (PWM)                         |
 | VU5, VU6  | 12, 13  | FQP30N06L MOSFET, +5 V low side   | spare (PWM)                           |
-| LS1       | 34 / 35 | 5 V via 74AHCT125 + 470 Ω         | spare                                 |
+| LS1       | 34 / 35 | 5 V via 74AHCT125 + 470 Ω         | START/PAUSE button LED (on = HIGH) / spare |
 | LS2       | 36 / 37 | 5 V via 74AHCT125 + 470 Ω         | NeoPixel BEHOV + FJERNVARME / NeoPixel SAMLET |
 | LS3       | 38 / 39 | 5 V via 74AHCT125 + 470 Ω         | NeoPixel meters (VIND, SOL, KRAFT/VARME, KUL) / spare |
 | LS4       | 40 / 41 | 5 V via 74AHCT125 + 470 Ω         | spare / Sun (NeoPixel 16x16)          |
